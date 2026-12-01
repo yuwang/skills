@@ -537,6 +537,35 @@ def cmd_organize(args):
     categories = rules.get("categories", [])
     if not categories:
         sys.exit("[错误] 规则文件缺少 categories。")
+    if getattr(args, "remote", False):
+        data = load_bookmarks(path)
+        bar = data["roots"]["bookmark_bar"]
+        ops = []
+        skipped = 0
+        for n, parent, path_ in iter_links(bar):
+            if path_ and path_[0] in protected:
+                continue
+            target = None
+            for rule in categories:
+                if _match_rule(n, rule):
+                    target = rule["path"]
+                    break
+            if target:
+                ops.append({"op": "move", "id": n.get("id"), "path": target})
+            else:
+                skipped += 1
+        print(f"[remote] 计划移动 {len(ops)} 条, 未匹配 {skipped} 条(保持原位)")
+        if args.dry_run:
+            for o in ops[:10]:
+                print(" ", o)
+            print("[dry-run] 未下发。")
+            return
+        already, proc = ensure_serve(getattr(args, "port", 8765))
+        res = push_ops(getattr(args, "port", 8765), ops, target=browser)
+        print(f"[remote] 执行结果: {res}")
+        if proc:
+            proc.terminate()
+        return
     if is_running(browser) and not args.force and not args.dry_run:
         sys.exit(f"[错误] {browser} 正在运行。请完全退出后重试（--dry-run 可在运行时执行）。")
 
@@ -872,7 +901,7 @@ def cmd_dedupe(args):
             print("[dry-run] 未下发。")
             return
         already, proc = ensure_serve(getattr(args, "port", 8765))
-        res = push_ops(getattr(args, "port", 8765), ops)
+        res = push_ops(getattr(args, "port", 8765), ops, target=browser)
         print(f"[remote] 执行结果: {res}")
         if proc:
             proc.terminate()
@@ -961,7 +990,7 @@ def cmd_clean(args):
                         b = tail_en_re.sub("", b).rstrip() or b
                         new = f"{b}{env_suffix.format(label=label)}"
             if new != old:
-                ops.append({"op": "update", "id": n.get("id"), "title": new})
+                ops.append({"op": "rename", "id": n.get("id"), "title": new})
         print(f"[remote] 计划重命名 {len(ops)} 条")
         if args.dry_run:
             for o in ops[:10]:
@@ -969,7 +998,7 @@ def cmd_clean(args):
             print("[dry-run] 未下发。")
             return
         already, proc = ensure_serve(getattr(args, "port", 8765))
-        res = push_ops(getattr(args, "port", 8765), ops)
+        res = push_ops(getattr(args, "port", 8765), ops, target=browser)
         print(f"[remote] 执行结果: {res}")
         if proc:
             proc.terminate()
@@ -1035,7 +1064,7 @@ def cmd_rename(args):
         for link, _, _ in iter_links(bar):
             k = norm_url(link.get("url", ""))
             if k in norm_patch:
-                ops.append({"op": "update", "id": link.get("id"), "title": norm_patch[k]})
+                ops.append({"op": "rename", "id": link.get("id"), "title": norm_patch[k]})
         print(f"[remote] 计划重命名 {len(ops)} 条")
         if args.dry_run:
             for o in ops[:10]:
@@ -1043,7 +1072,7 @@ def cmd_rename(args):
             print("[dry-run] 未下发。")
             return
         already, proc = ensure_serve(getattr(args, "port", 8765))
-        res = push_ops(getattr(args, "port", 8765), ops)
+        res = push_ops(getattr(args, "port", 8765), ops, target=browser)
         print(f"[remote] 执行结果: {res}")
         if proc:
             proc.terminate()

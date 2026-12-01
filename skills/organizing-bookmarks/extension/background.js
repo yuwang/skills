@@ -39,9 +39,11 @@ async function findOrCreateFolder(segments) {
   const bar = roots[0].children.find((c) => c.id === "1");
   let parentId = bar ? bar.id : roots[0].children[0].id;
   for (const seg of segments || []) {
+    const name = String(seg ?? "").trim();
+    if (!name) continue;  // 跳过空段, 防止创建无名文件夹
     const children = await chrome.bookmarks.getChildren(parentId);
-    let found = children.find((c) => !c.url && c.title === seg);
-    if (!found) found = await chrome.bookmarks.create({ parentId, title: seg });
+    let found = children.find((c) => !c.url && c.title === name);
+    if (!found) found = await chrome.bookmarks.create({ parentId, title: name });
     parentId = found.id;
   }
   return parentId;

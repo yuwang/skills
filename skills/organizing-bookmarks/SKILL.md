@@ -7,7 +7,9 @@ description: 当用户要求整理、合并、同步、去重浏览器书签，�
 
 跨平台浏览器书签工具。脚本负责机械操作（路径发现、读写、去重、合并、规则匹配），Claude 负责语义判断（制定分类规则、审阅不匹配条目、生成补丁）。
 
-支持浏览器（Chromium 系，共享 Bookmarks JSON 格式）：Chrome、Edge、Chromium、Brave、Vivaldi、Yandex。
+支持浏览器（Chromium 系，共享 Bookmarks JSON 格式）：Chrome、Edge、Chromium、Brave、Vivaldi、Yandex、ego lite。
+
+ego lite 说明：数据目录为 `~/Library/Application Support/Citro Labs/ego lite/`（macOS，GUI）或 `~/.local/share/ego-lite-linux/profile`（headless agent 实例）；进程跑在 Chrome 二进制上，靠 `ego lite`/`ego-lite`/`Citro Labs` 命令行特征识别；通常无云同步，可直接写文件（需退出进程）。也可通过 ego-browser 的 CDP 在 `chrome://bookmarks` 页面调用 `chrome.bookmarks` API 免退出操作。
 
 ## 何时使用
 

@@ -2,7 +2,7 @@
 """
 organizing-bookmarks: 跨平台浏览器书签分析 / 合并 / 同步 / 规则分类工具。
 
-支持: Chrome, Edge, Chromium, Brave (Chromium 系)
+支持: Chrome, Edge, Chromium, Brave, ego lite (Chromium 系)
 平台: macOS / Windows / Linux
 
 子命令:
@@ -69,6 +69,9 @@ def browser_bases() -> dict[str, Path]:
             "brave": app / "BraveSoftware" / "Brave-Browser",
             "vivaldi": app / "Vivaldi",
             "yandex": app / "Yandex" / "YandexBrowser",
+            "ego": (app / "Citro Labs" / "ego lite")
+                   if (app / "Citro Labs" / "ego lite").exists()
+                   else (HOME / ".local" / "share" / "ego-lite-linux" / "profile"),
         }
     if SYSTEM == "Windows":
         la = _win_local_appdata()
@@ -79,6 +82,9 @@ def browser_bases() -> dict[str, Path]:
             "brave": la / "BraveSoftware" / "Brave-Browser" / "User Data",
             "vivaldi": la / "Vivaldi" / "User Data",
             "yandex": la / "Yandex" / "YandexBrowser" / "User Data",
+            "ego": (app / "Citro Labs" / "ego lite")
+                   if (app / "Citro Labs" / "ego lite").exists()
+                   else (HOME / ".local" / "share" / "ego-lite-linux" / "profile"),
         }
     # Linux
     cfg = HOME / ".config"
@@ -89,6 +95,9 @@ def browser_bases() -> dict[str, Path]:
         "brave": cfg / "BraveSoftware" / "Brave-Browser",
         "vivaldi": cfg / "vivaldi",
         "yandex": cfg / "yandex-browser",
+        "ego": (cfg / "Citro Labs" / "ego lite")
+               if (cfg / "Citro Labs" / "ego lite").exists()
+               else (HOME / ".local" / "share" / "ego-lite-linux" / "profile"),
     }
 
 
@@ -114,8 +123,7 @@ def find_profiles(browser: str) -> list[tuple[str, Path]]:
         if entry.name != "Default" and not entry.name.startswith("Profile "):
             continue
         bm = entry / "Bookmarks"
-        if bm.exists():
-            out.append((entry.name, bm))
+        out.append((entry.name, bm))  # 文件可能尚未创建(首次写入时生成)
     return out
 
 
@@ -127,6 +135,23 @@ def is_running(browser: str) -> bool:
     - Helper/crashpad 子进程
     - 使用自定义 --user-data-dir 的自动化/测试实例(不影响默认 profile 的书签文件)
     """
+    if browser == "ego":
+        # ego 用 Google Chrome 二进制启动, 进程名不可靠, 靠命令行中的 ego-lite 特征识别
+        try:
+            if SYSTEM == "Windows":
+                r = subprocess.run(["powershell", "-NoProfile", "-Command",
+                                    "(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*ego-lite*' } | Measure-Object).Count"],
+                                   capture_output=True, text=True, timeout=15)
+                return int((r.stdout or "0").strip() or 0) > 0
+            out = subprocess.run(["ps", "-axo", "command"], capture_output=True, text=True, timeout=10)
+            for line in out.stdout.splitlines():
+                low = line.lower()
+                if any(k in low for k in ("ego lite", "ego-lite", "citro labs")) \
+                        and "helper" not in low and "crashpad" not in low:
+                    return True
+            return False
+        except Exception:
+            return False
     names = PROCESS_NAMES.get(browser, [])
     try:
         if SYSTEM == "Windows":
@@ -272,7 +297,26 @@ def all_urls(data: dict) -> list[str]:
     return out
 
 
+def empty_bookmarks() -> dict:
+    return {
+        "checksum": "", "version": 1,
+        "roots": {
+            "bookmark_bar": {"children": [], "date_added": "0", "date_last_used": "0",
+                             "date_modified": "0", "guid": str(uuid.uuid4()),
+                             "id": "1", "name": "书签栏", "type": "folder"},
+            "other": {"children": [], "date_added": "0", "date_last_used": "0",
+                      "date_modified": "0", "guid": str(uuid.uuid4()),
+                      "id": "2", "name": "其他书签", "type": "folder"},
+            "synced": {"children": [], "date_added": "0", "date_last_used": "0",
+                       "date_modified": "0", "guid": str(uuid.uuid4()),
+                       "id": "3", "name": "已同步", "type": "folder"},
+        },
+    }
+
+
 def load_bookmarks(path: Path) -> dict:
+    if not path.exists():
+        return empty_bookmarks()
     with open(path, encoding="utf-8") as f:
         return json.load(f)
 
@@ -305,6 +349,7 @@ def backup_file(path: Path, backup_dir: Path) -> Path:
 def save_bookmarks(path: Path, data: dict, backup_dir: Path, force: bool = False) -> None:
     bak = backup_file(path, backup_dir)
     print(f"[备份] {bak}")
+    path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".json.tmp")
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=1)

@@ -4,6 +4,7 @@
 
 | 技能                                                             | 说明                                          | prompt 示例                                                     |
 | -------------------------------------------------------------- | ------------------------------------------- | ------------------------------------------------------------- |
+| [humanizer-docs](skills/humanizer-docs/)                       | 去除课程、需求文档、技术方案中的 AI 味，支持写前指导和重构已有文档       | `帮我去掉这篇技术方案里的 AI 味`<br>`写这门新技术课程前，先给我写作约束`<br>`重构这份需求文档，读起来要顺畅，不要口语化` |
 | [json-csv-xlsx-converter](skills/json-csv-xlsx-converter/)     | 在 JSON、JSONL、CSV、XLSX 之间转换表格数据              | `把 customers.json 转换为 Excel`<br>`将 report.xlsx 的 Data 工作表导出为 JSONL` |
 | [mermaid-drawing](skills/mermaid-drawing/)                     | 绘制高质量 Mermaid 图表（流程图/时序图/ER图/架构图等）          | `画一张系统架构图`<br>`帮我画个时序图描述登录流程`<br>`画个状态机图表示订单状态流转`                         |
 | [organizing-bookmarks](skills/organizing-bookmarks/)           | 跨平台整理/合并/同步/去重 Chrome、Edge 等浏览器书签，支持规则分类、标题清理与扩展免退出操作 | `整理下我的 Chrome 书签`<br>`把这条链接放到合适的分类`<br>`同步 Chrome 和 Edge 的书签` |

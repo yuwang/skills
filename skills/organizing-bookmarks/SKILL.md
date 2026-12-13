@@ -7,9 +7,11 @@ description: 当用户要求整理、合并、同步、去重浏览器书签，�
 
 跨平台浏览器书签工具。脚本负责机械操作（路径发现、读写、去重、合并、规则匹配），Claude 负责语义判断（制定分类规则、审阅不匹配条目、生成补丁）。
 
-支持浏览器（Chromium 系，共享 Bookmarks JSON 格式）：Chrome、Edge、Chromium、Brave、Vivaldi、Yandex、ego lite。
+支持浏览器（Chromium 系，共享 Bookmarks JSON 格式）：Chrome、Edge、Chromium、Brave、Vivaldi、Yandex、Opera / Opera GX、ego lite，并覆盖各浏览器的 Beta / Dev / Canary 通道。
 
-ego lite 说明：数据目录为 `~/Library/Application Support/Citro Labs/ego lite/`（macOS，GUI）或 `~/.local/share/ego-lite-linux/profile`（headless agent 实例）；进程跑在 Chrome 二进制上，靠 `ego lite`/`ego-lite`/`Citro Labs` 命令行特征识别；通常无云同步，可直接写文件（需退出进程）。也可通过 ego-browser 的 CDP 在 `chrome://bookmarks` 页面调用 `chrome.bookmarks` API 免退出操作。
+`browsers` 命令会**自动发现本机所有已存在的 Chromium 用户数据目录，不漏掉**：先查内置的跨平台已知路径（含多通道），再扫描各家厂商目录补上未硬编码的发行版；profile 识别不依赖 `Default` / `Profile N` 命名——**任何含 `Bookmarks` 的子目录都视为 profile**（如 ego lite 的 `Profile 1`、Opera 的单目录结构）。未安装的浏览器不会出现在输出里。
+
+ego lite 说明：数据根目录是 `...\Citro Labs\ego lite\User Data`（Windows 在 `%LOCALAPPDATA%` 下；macOS GUI 为 `~/Library/Application Support/Citro Labs/ego lite/User Data`；Linux headless 为 `~/.local/share/ego-lite-linux/profile`），默认 profile 常名为 `Profile 1`。Windows 上进程名就是 `ego.exe`，命令行常因权限不足读不到，所以运行检测按「存在 ego 进程即算运行」保守处理，宁可不写也不误覆盖；通常无云同步，退出进程后可直接写文件，运行中则走 ego-browser 的 CDP 在 `chrome://bookmarks` 页调用 `chrome.bookmarks` API 免退出写入（需完整访问权限，DSH 沙箱会拦截 ego 命名管道）。
 
 ## 何时使用
 
@@ -28,7 +30,7 @@ ego lite 说明：数据目录为 `~/Library/Application Support/Citro Labs/ego 
 
 ## 安全铁律（必须遵守）
 
-1. **写入前必须完全退出浏览器**：Chrome/Edge 运行时会在退出时用内存数据覆盖文件。脚本会检测进程并拒绝写入，除非用户明确要求 `--force`。
+1. **写入前必须完全退出浏览器**：Chromium 系浏览器（Chrome / Edge / Brave / ego lite 等）运行时会在退出时用内存数据覆盖文件。脚本会检测进程并拒绝写入，除非用户明确要求 `--force`。
 2. **每次写入自动备份**到系统临时目录（`tempfile.gettempdir()/bookmark-organizer-backups`，macOS/Linux/Windows 通用），同名文件最多保留 20 份自动轮转。**每次写入后，必须把备份文件的完整路径告诉用户**（脚本会打印 `[备份] <路径>`），用户需要时自行转存。
 3. **先预览后写入**：任何分类操作先 `--dry-run` + `--export preview.html`，让用户导入 HTML 预览确认，再实际写入。
 4. **保护文件夹**：用户在规则中列入 `protected` 的文件夹（如「固定导航」）永远不动。
@@ -84,7 +86,7 @@ python3 scripts/bm.py dedupe --src chrome --normalized --remote
 python3 scripts/bm.py push --url "https://..." --path "AI/模型与平台/云控制台" --name "标题"
 ```
 
-`--src` 格式：`chrome`、`edge`、`chrome:Profile 1`（多 profile 时必须指定）。
+`--src` 格式：`chrome`、`edge`、`chrome:Profile 1`。浏览器键名以 `browsers` 输出为准（如 `ego`、`edge-beta`、`auto-...`）；多 profile 时必须用 `browser:ProfileName` 指定，例如 `ego:Profile 1`。
 
 ## 云同步浏览器（重要限制）
 
@@ -247,6 +249,7 @@ bm.py push     --url "https://..." --path "A/B/C"         # 单条新增
 ## 限制与注意事项
 
 - 只支持 Chromium 系浏览器的原生 JSON 格式；Firefox（places.sqlite）/Safari 不支持。
+- ego lite 若同时跑着 headless agent 实例，`is_running('ego')` 会把 ego 判为运行中并拒绝 `add`；此时改用 ego-browser 的 `chrome.bookmarks` API（见「浏览器扩展」及说明）或先停掉该实例。
 - 备份在系统临时目录，系统可能自动清理；写入后把备份文件路径告诉用户即可。
 - 不支持 Chrome 的 checksum 校验更新；Chrome 检测到外部修改会自动重新读取，通常正常。若浏览器有 Google/Microsoft 云同步，写入后启动可能触发一次重新上传，属预期行为。
 - `sync` 是双向并集合并（新条目放入「同步自 <浏览器>」文件夹），不是实时同步；若要持续自动同步，建议用户使用 Floccus 等扩展。

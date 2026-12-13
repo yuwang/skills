@@ -58,72 +58,227 @@ def _win_local_appdata() -> Path:
     return Path(os.environ.get("LOCALAPPDATA", str(HOME / "AppData" / "Local")))
 
 
-def browser_bases() -> dict[str, Path]:
-    """各浏览器的 User Data 根目录。"""
+def _ego_base(ego_dir: Path, linux_headless: Path) -> Path:
+    """ego lite 真实数据根目录: 优先 <ego>/User Data, 其次 <ego>, 再退化为 linux headless。
+    注意: Windows/Linux 上 ego lite 的书签位于 <ego>/User Data/Profile 1/Bookmarks,
+    少了中间的 'User Data' 层会完全找不到该浏览器(曾因此被静默忽略)。"""
+    ud = ego_dir / "User Data"
+    if ud.exists():
+        return ud
+    if ego_dir.exists():
+        return ego_dir
+    return linux_headless
+
+
+def _known_bases() -> dict[str, Path]:
+    """已知 Chromium 系浏览器在各平台的 User Data 根目录(含常见多通道/多发行版)。
+    这些只是"候选"路径, 是否存在由 find_profiles() 判断; 不存在的不出现在 `browsers` 输出里。"""
     if SYSTEM == "Darwin":
         app = HOME / "Library" / "Application Support"
         return {
             "chrome": app / "Google" / "Chrome",
-            "edge": app / "Microsoft Edge",
+            "chrome-beta": app / "Google" / "Chrome Beta",
+            "chrome-dev": app / "Google" / "Chrome Dev",
+            "chrome-canary": app / "Google" / "Chrome Canary",
             "chromium": app / "Chromium",
+            "edge": app / "Microsoft Edge",
+            "edge-beta": app / "Microsoft Edge Beta",
+            "edge-dev": app / "Microsoft Edge Dev",
+            "edge-canary": app / "Microsoft Edge Canary",
             "brave": app / "BraveSoftware" / "Brave-Browser",
             "vivaldi": app / "Vivaldi",
             "yandex": app / "Yandex" / "YandexBrowser",
-            "ego": (app / "Citro Labs" / "ego lite")
-                   if (app / "Citro Labs" / "ego lite").exists()
-                   else (HOME / ".local" / "share" / "ego-lite-linux" / "profile"),
+            "opera": app / "com.operasoftware.Opera",
+            "opera-gx": app / "com.operasoftware.OperaGX",
+            "ego": _ego_base(app / "Citro Labs" / "ego lite",
+                             HOME / ".local" / "share" / "ego-lite-linux" / "profile"),
         }
     if SYSTEM == "Windows":
         la = _win_local_appdata()
+        ra = Path(os.environ.get("APPDATA", str(HOME / "AppData" / "Roaming")))
         return {
             "chrome": la / "Google" / "Chrome" / "User Data",
-            "edge": la / "Microsoft" / "Edge" / "User Data",
+            "chrome-beta": la / "Google" / "Chrome Beta" / "User Data",
+            "chrome-dev": la / "Google" / "Chrome Dev" / "User Data",
+            "chrome-canary": la / "Google" / "Chrome SxS" / "User Data",
             "chromium": la / "Chromium" / "User Data",
+            "edge": la / "Microsoft" / "Edge" / "User Data",
+            "edge-beta": la / "Microsoft" / "Edge Beta" / "User Data",
+            "edge-dev": la / "Microsoft" / "Edge Dev" / "User Data",
+            "edge-canary": la / "Microsoft" / "Edge SxS" / "User Data",
             "brave": la / "BraveSoftware" / "Brave-Browser" / "User Data",
             "vivaldi": la / "Vivaldi" / "User Data",
             "yandex": la / "Yandex" / "YandexBrowser" / "User Data",
-            "ego": (app / "Citro Labs" / "ego lite")
-                   if (app / "Citro Labs" / "ego lite").exists()
-                   else (HOME / ".local" / "share" / "ego-lite-linux" / "profile"),
+            "opera": ra / "Opera Software",
+            "ego": _ego_base(la / "Citro Labs" / "ego lite",
+                             HOME / ".local" / "share" / "ego-lite-linux" / "profile"),
         }
     # Linux
     cfg = HOME / ".config"
     return {
         "chrome": cfg / "google-chrome",
-        "edge": cfg / "microsoft-edge",
+        "chrome-beta": cfg / "google-chrome-beta",
+        "chrome-dev": cfg / "google-chrome-unstable",
         "chromium": cfg / "chromium",
+        "edge": cfg / "microsoft-edge",
+        "edge-beta": cfg / "microsoft-edge-beta",
+        "edge-dev": cfg / "microsoft-edge-dev",
         "brave": cfg / "BraveSoftware" / "Brave-Browser",
         "vivaldi": cfg / "vivaldi",
         "yandex": cfg / "yandex-browser",
-        "ego": (cfg / "Citro Labs" / "ego lite")
-               if (cfg / "Citro Labs" / "ego lite").exists()
-               else (HOME / ".local" / "share" / "ego-lite-linux" / "profile"),
+        "opera": cfg / "opera",
+        "opera-gx": cfg / "opera-gx",
+        "ego": _ego_base(cfg / "Citro Labs" / "ego lite",
+                         HOME / ".local" / "share" / "ego-lite-linux" / "profile"),
     }
 
 
+# 浏览器 profile 目录里常见的数据/缓存子目录, 扫描时排除, 避免误判为 profile。
+_PROFILE_EXCLUDE = {
+    "Guest Profile", "System Profile", "Crashpad", "ShaderCache", "GrShaderCache",
+    "GraphiteDawnCache", "DawnCache", "GPUCache", "Code Cache", "Snapshots",
+    "BrowserMetrics", "Safe Browsing", "Segmentation Platform",
+    "optimization_guide_model_store", "optimization_guide_hint_cache_store",
+    "component_crx_cache", "extensions_crx_cache", "MEIPreload", "WidevineCdm",
+    "ZxcvbnData", "hyphen-data", "OriginTrials", "PKIMetadata", "WasmTtsEngine",
+    "FileTypePolicies", "SwReporter", "Recovery", "CertificateRevocation",
+    "Network", "Local Storage", "Session Storage", "Sync Data", "Extension State",
+    "blob_storage", "indexed_db", "Service Worker",
+}
+
+
+def _is_profile_dir(entry: Path) -> bool:
+    """判断 entry 是否为一个浏览器 profile 目录。"""
+    try:
+        if not entry.is_dir() or entry.name in _PROFILE_EXCLUDE:
+            return False
+    except OSError:
+        return False
+    if (entry / "Bookmarks").exists():
+        return True
+    # 兼容首次使用、尚未生成 Bookmarks 的 profile(标准命名)
+    return entry.name == "Default" or entry.name.startswith("Profile ")
+
+
+def _looks_like_browser_base(base: Path) -> bool:
+    """base 是否像一个 Chromium 用户数据根: 本身是 profile, 或含 Default/Profile* 子目录。"""
+    try:
+        if not base.is_dir():
+            return False
+    except OSError:
+        return False
+    if (base / "Bookmarks").exists() or (base / "Preferences").exists():
+        return True
+    try:
+        return any(_is_profile_dir(e) for e in base.iterdir())
+    except OSError:
+        return False
+
+
+def _vendor_parents() -> list[Path]:
+    """扫描这些厂商父目录, 补上硬编码未覆盖的额外 User Data(防遗漏自定义通道/发行版)。"""
+    if SYSTEM == "Windows":
+        la = _win_local_appdata()
+        ra = Path(os.environ.get("APPDATA", str(HOME / "AppData" / "Roaming")))
+        return [la / "Google", la / "Chromium", la / "Microsoft", la / "BraveSoftware",
+                la / "Vivaldi", la / "Yandex", la / "Citro Labs", ra / "Opera Software"]
+    if SYSTEM == "Darwin":
+        app = HOME / "Library" / "Application Support"
+        return [app / "Google", app / "Chromium", app / "Microsoft Edge",
+                app / "BraveSoftware", app / "Vivaldi", app / "Yandex",
+                app / "Citro Labs", app]
+    cfg = HOME / ".config"
+    return [cfg / "google-chrome", cfg / "chromium", cfg / "microsoft-edge",
+            cfg / "BraveSoftware", cfg / "vivaldi", cfg / "yandex-browser",
+            cfg / "Citro Labs", cfg]
+
+
+def _discover_extra_bases(known: dict[str, Path]) -> dict[str, Path]:
+    """在厂商父目录下(深度≤3)扫描硬编码未覆盖的其它 Chromium 用户数据根。"""
+    known_l = {str(p).lower() for p in known.values()}
+    extra: dict[str, Path] = {}
+    extra_l: set[str] = set()
+    for parent in _vendor_parents():
+        if not parent.exists():
+            continue
+        stack = [(parent, 0)]
+        while stack:
+            cur, depth = stack.pop()
+            if depth > 3:
+                continue
+            try:
+                children = [c for c in cur.iterdir() if c.is_dir()]
+            except OSError:
+                continue
+            for c in children:
+                key = str(c).lower()
+                if key in known_l or key in extra_l:
+                    continue
+                if _looks_like_browser_base(c):
+                    slug = re.sub(r"[^a-z0-9]+", "-", (c.parent.name + "-" + c.name).lower()).strip("-")
+                    keyname = "auto-" + slug
+                    i = 1
+                    while keyname in known or keyname in extra:
+                        keyname = "auto-" + slug + "-" + str(i)
+                        i += 1
+                    extra[keyname] = c
+                    extra_l.add(key)
+                else:
+                    stack.append((c, depth + 1))
+    return extra
+
+
+_BASES_CACHE: dict[str, Path] | None = None
+
+
+def browser_bases() -> dict[str, Path]:
+    """全部候选浏览器的 User Data 根目录(硬编码已知项 + 磁盘扫描补充项, 带缓存)。"""
+    global _BASES_CACHE
+    if _BASES_CACHE is None:
+        bases = _known_bases()
+        try:
+            for k, v in _discover_extra_bases(bases).items():
+                bases.setdefault(k, v)
+        except Exception:
+            pass
+        _BASES_CACHE = bases
+    return _BASES_CACHE
+
+
 PROCESS_NAMES = {
-    "chrome": ["Google Chrome", "chrome.exe", "google-chrome", "google-chrome-stable"],
-    "edge": ["Microsoft Edge", "msedge.exe", "microsoft-edge", "microsoft-edge-stable"],
-    "chromium": ["Chromium", "chromium.exe", "chromium"],
-    "brave": ["Brave Browser", "brave.exe", "brave-browser"],
-    "vivaldi": ["Vivaldi", "vivaldi.exe", "vivaldi"],
-    "yandex": ["Yandex", "browser.exe", "yandex-browser"],
+    "chrome": ["chrome.exe", "Google Chrome", "google-chrome", "google-chrome-stable"],
+    "chromium": ["chromium.exe", "Chromium", "chromium"],
+    "edge": ["msedge.exe", "Microsoft Edge", "microsoft-edge", "microsoft-edge-stable"],
+    "brave": ["brave.exe", "Brave Browser", "brave-browser"],
+    "vivaldi": ["vivaldi.exe", "Vivaldi", "vivaldi"],
+    "yandex": ["browser.exe", "Yandex", "yandex-browser", "yandex_browser"],
+    "opera": ["opera.exe", "Opera"],
 }
 
 
 def find_profiles(browser: str) -> list[tuple[str, Path]]:
-    """返回 [(profile_name, Bookmarks 路径)]。"""
+    """返回 [(profile_name, Bookmarks 路径)]。
+    兼容三种布局:
+      1) 标准 Default / Profile N;
+      2) 任意含 Bookmarks 的自定义命名(如 ego lite 的 'Profile 1');
+      3) base 自身即 profile(书签直接位于 base 下, 如 Opera)。
+    Bookmarks 文件可能尚未创建(首次写入时生成)。"""
     base = browser_bases().get(browser)
     if base is None or not base.exists():
         return []
-    out = []
-    for entry in sorted(base.iterdir()):
-        if not entry.is_dir():
+    out: list[tuple[str, Path]] = []
+    # 情形 3: base 本身就是一个 profile
+    if (base / "Bookmarks").exists() or (base / "Preferences").exists():
+        out.append((base.name or "Default", base / "Bookmarks"))
+    # 情形 1/2: base 下各子目录是 profile
+    try:
+        entries = sorted(base.iterdir())
+    except OSError:
+        return out
+    for entry in entries:
+        if not _is_profile_dir(entry):
             continue
-        if entry.name != "Default" and not entry.name.startswith("Profile "):
-            continue
-        bm = entry / "Bookmarks"
-        out.append((entry.name, bm))  # 文件可能尚未创建(首次写入时生成)
+        out.append((entry.name, entry / "Bookmarks"))
     return out
 
 
@@ -136,13 +291,21 @@ def is_running(browser: str) -> bool:
     - 使用自定义 --user-data-dir 的自动化/测试实例(不影响默认 profile 的书签文件)
     """
     if browser == "ego":
-        # ego 用 Google Chrome 二进制启动, 进程名不可靠, 靠命令行中的 ego-lite 特征识别
+        # ego lite 在 Windows 上进程名就是 ego.exe; 命令行常因权限不足而无法读取,
+        # 因此不能只靠 'ego-lite' 命令行特征判断。改为: 只要存在 ego 进程即视为运行中
+        # (保守判断, 避免误判为已退出而直接写文件造成覆盖)。
         try:
             if SYSTEM == "Windows":
-                r = subprocess.run(["powershell", "-NoProfile", "-Command",
-                                    "(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*ego-lite*' } | Measure-Object).Count"],
+                ps = ("$n = (Get-Process -Name ego -ErrorAction SilentlyContinue | Measure-Object).Count; "
+                      "if ($n -gt 0) { '1' } else { '0' }")
+                r = subprocess.run(["powershell", "-NoProfile", "-Command", ps],
                                    capture_output=True, text=True, timeout=15)
-                return int((r.stdout or "0").strip() or 0) > 0
+                if (r.stdout or "").strip().startswith("1"):
+                    return True
+                r2 = subprocess.run(["powershell", "-NoProfile", "-Command",
+                                     "(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like '*ego-lite*' } | Measure-Object).Count"],
+                                    capture_output=True, text=True, timeout=15)
+                return int((r2.stdout or "0").strip() or 0) > 0
             out = subprocess.run(["ps", "-axo", "command"], capture_output=True, text=True, timeout=10)
             for line in out.stdout.splitlines():
                 low = line.lower()
@@ -152,7 +315,7 @@ def is_running(browser: str) -> bool:
             return False
         except Exception:
             return False
-    names = PROCESS_NAMES.get(browser, [])
+    names = PROCESS_NAMES.get(browser) or PROCESS_NAMES.get(browser.split("-")[0], [])
     try:
         if SYSTEM == "Windows":
             out = subprocess.run(["tasklist"], capture_output=True, text=True, timeout=10).stdout.lower()

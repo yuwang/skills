@@ -12,4 +12,18 @@
 | [reverse-java-microservice](skills/reverse-java-microservice/) | 逆向梳理 Java/Spring 微服务完整链路，生成带 Mermaid 图的中文文档 | `帮我梳理支付模块的完整链路`                                               |
 | [writing-tech-doc](skills/writing-tech-doc/)                   | 为新增功能、系统改造或技术评审编写结构化技术方案文档        | `为新功能编写技术设计方案`<br>`梳理系统改造与上线评审文档`                   |
 
+## 让技能生效
 
+把本仓库技能链接到 `~/.agents/skills`（或 `AGENTS_HOME` 指定目录），仓库更新即时生效。
+
+```powershell
+# Windows，无需管理员
+powershell -ExecutionPolicy Bypass -File .\link-skills-to-agents.ps1
+```
+
+```bash
+# macOS / Linux（pwsh 7+），自动用符号链接
+pwsh ./link-skills-to-agents.ps1
+```
+
+新增技能后重跑一次；已链接的跳过，失效的自动重建。
